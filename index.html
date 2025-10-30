@@ -1,0 +1,480 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+<title>Infinite Circle Runner - Polygon Realm</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;background:#000;}
+  canvas{display:block;width:100vw;height:100vh;}
+  #hud{
+    position:absolute;left:10px;top:10px;
+    background:rgba(255,255,255,0.9);
+    padding:10px 14px;border-radius:8px;
+    font-weight:bold;z-index:5;
+    font-size:clamp(12px,2vw,16px);
+  }
+  #restartBtn{
+    position:absolute;left:50%;top:calc(50% + 140px);
+    transform:translate(-50%,-50%);
+    display:none;z-index:7;
+    background:#0077ff;color:#fff;border:none;
+    padding:12px 22px;border-radius:8px;
+    font-size:20px;cursor:pointer;
+  }
+  #restartBtn:hover{background:#005ecc}
+  #jumpBtn,#shrinkBtn{
+    position:absolute;bottom:40px;z-index:5;
+    background:#0077ff;color:#fff;border:none;
+    padding:clamp(12px,3vw,18px) clamp(20px,5vw,28px);
+    border-radius:10px;font-size:clamp(16px,3vw,22px);cursor:pointer;
+  }
+  #jumpBtn{left:40px;} #shrinkBtn{right:40px;}
+  #jumpBtn:hover,#shrinkBtn:hover{background:#005ecc}
+  #storyOverlay{
+    position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+    width:min(90vw,600px);height:min(60vh,400px);
+    z-index:10;background:#fff;color:#000;border-radius:18px;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;
+    text-align:center;padding:24px;box-shadow:0 8px 30px rgba(0,0,0,0.25);
+  }
+  #storyText{font-size:clamp(16px,2vw,20px);line-height:1.4;max-width:86%;}
+  #startBtn{margin-top:22px;padding:12px 24px;font-size:18px;border-radius:10px;border:none;background:#000;color:#fff;cursor:pointer;}
+  #startBtn:hover{background:#222}
+</style>
+</head>
+<body>
+<div id="hud">Use arrow keys to move and on mobile phone touch the sides.<br><span id="scoreDisplay">Score: 0</span> | <span id="highScoreDisplay">Highscore: 0</span></div>
+<button id="restartBtn">Restart</button>
+<button id="jumpBtn">Jump</button>
+<button id="shrinkBtn">Shrink</button>
+<canvas id="game"></canvas>
+<button id="muteButton" style="
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  font-size: 24px;
+  background: none;
+  border: none;
+  color: white;
+  cursor: pointer;
+  z-index: 9999;
+">🔊</button>
+<div id="topRightText" style="
+  position: absolute;
+  top: 10px;
+  right: 50px;
+  text-align: right;
+  font-family: 'Poppins', sans-serif;
+  font-size: 14px;
+  color: #ddd;
+  line-height: 1.4;
+">
+  <p>🎵Music by :-Swastik Kumar</p>
+  <p>🎮Game by :- Hardik Kumar & Swastik Kumar</p>
+
+</div>
+
+
+<div id="storyOverlay"><div id="storyText">You have entered in an <b>Unknown Realm</b> — a world of endless motion. Survive the strange terrain!
+</div>
+<button id="startBtn">Start</button></div>
+
+<audio id="bgMusic" src="bg-music.mp3" loop></audio>
+
+<script>
+const canvas=document.getElementById('game');
+const ctx=canvas.getContext('2d');
+const jumpBtn=document.getElementById('jumpBtn');
+const shrinkBtn=document.getElementById('shrinkBtn');
+const restartBtn=document.getElementById('restartBtn');
+const storyOverlay=document.getElementById('storyOverlay');
+const startBtn=document.getElementById('startBtn');
+const bgMusic=document.getElementById('bgMusic');
+const scoreDisplay=document.getElementById('scoreDisplay');
+const highScoreDisplay=document.getElementById('highScoreDisplay');
+const muteButton = document.getElementById('muteButton');
+let isMuted = false;
+
+muteButton.addEventListener('click', () => {
+  if (isMuted) {
+    bgMusic.muted = false;
+    muteButton.textContent = '🔊';
+  } else {
+    bgMusic.muted = true;
+    muteButton.textContent = '🔇';
+  }
+  isMuted = !isMuted;
+});
+
+function resize(){canvas.width=window.innerWidth;canvas.height=window.innerHeight;}
+resize();window.addEventListener('resize',resize);
+
+let gravity=0.7;
+let jumpStrength=16;
+let baseSpeed=8;
+let gameSpeed=baseSpeed;
+let score=0;
+let highScore=localStorage.getItem('circleHighScore')?parseFloat(localStorage.getItem('circleHighScore')):0;
+highScoreDisplay.textContent='Highscore: '+Math.floor(highScore);
+
+let shrinkActive=false,shrinkTimer=0;
+let gameOver=false,gameStarted=false;
+let frame=0,loopId=null;
+let activePower=null,powerTimer=0;
+let obstacleDelayActive=false;
+let blink = false;
+let blinkFrameCounter = 0;
+
+
+const player={x:120,size:50,y:0,dy:0,onGround:true,color:'yellow',speed:8};
+const trail=[];
+const spawnX=player.x;
+function groundY(){return canvas.height-140;}
+function resetPlayerPos(){player.y=groundY()-player.size/2;player.dy=0;player.onGround=true;player.color='yellow';player.size=50;}
+resetPlayerPos();
+
+const obstacles=[],powerups=[],groundPolygons=[];
+let polyBackground=[],polySpeed=0.4;
+
+let moveLeft=false, moveRight=false;
+function handleMovement(){
+  if(moveLeft){
+    player.x-=player.speed;
+    if(player.x<spawnX) player.x=spawnX;
+  }
+  if(moveRight){
+    player.x+=player.speed;
+    const rightLimit=canvas.width/2;
+    if(player.x>rightLimit) player.x=rightLimit;
+  }
+}
+
+window.addEventListener('touchstart',e=>{
+  for(const t of e.touches){
+    if(t.clientX<window.innerWidth/2) moveLeft=true;
+    else moveRight=true;
+  }
+});
+window.addEventListener('touchend',()=>{moveLeft=false;moveRight=false;});
+
+function generatePolygonBackground(){
+  polyBackground=[];const rows=5;
+  for(let i=0;i<rows;i++){
+    let layer=[];let cols=Math.ceil(canvas.width/180)+2;
+    for(let j=0;j<cols;j++){
+      layer.push({
+        x:j*180,
+        y:(i*(canvas.height/rows))+Math.random()*80,
+        color:`hsl(${220+i*20},60%,${25+Math.random()*15}%)`,
+        offset:Math.random()*1000
+      });
+    }polyBackground.push(layer);
+  }
+}
+generatePolygonBackground();
+
+function generateGroundPolygons(){
+  groundPolygons.length=0;
+  for(let i=0;i<40;i++){
+    groundPolygons.push({
+      x:Math.random()*canvas.width*2,
+      y:groundY()+Math.random()*250+50,
+      sides:Math.floor(Math.random()*10)+6,
+      radius:Math.random()*30+20,
+      color:`hsl(${Math.random()*360},70%,40%)`,
+      speed:Math.random()*0.3+0.1
+    });
+  }
+}
+generateGroundPolygons();
+
+function drawPolygonBackground(){
+  for(let i=0;i<polyBackground.length;i++){
+    const layer=polyBackground[i];
+    ctx.beginPath();
+    for(let j=0;j<layer.length;j++){
+      const p=layer[j];
+      const wave=Math.sin((frame*0.01)+p.offset)*20;
+      const y=p.y+wave;
+      if(j===0)ctx.moveTo(p.x,y);else ctx.lineTo(p.x,y);
+      if(gameStarted)p.x-=polySpeed*(i+1)*0.3;
+    }
+    ctx.lineTo(canvas.width,canvas.height);
+    ctx.lineTo(0,canvas.height);
+    ctx.closePath();
+    ctx.fillStyle=layer[0].color;
+    ctx.fill();
+    if(layer[0].x<-200){
+      layer.shift();
+      const lastX=layer[layer.length-1].x;
+      layer.push({x:lastX+180,y:(i*(canvas.height/polyBackground.length))+Math.random()*80,color:`hsl(${220+i*20},60%,${25+Math.random()*15}%)`,offset:Math.random()*1000});
+    }
+  }
+}
+
+function drawGround(){
+  const gY=groundY();
+  const gradient=ctx.createLinearGradient(0,gY,0,gY+150);
+  gradient.addColorStop(0,'#1a1a2e');
+  gradient.addColorStop(0.5,'#0f3460');
+  gradient.addColorStop(1,'#0a1931');
+  ctx.fillStyle=gradient;
+  ctx.fillRect(0,gY,canvas.width,canvas.height-gY);
+}
+
+function drawGroundPolygons(){
+  for(const p of groundPolygons){
+    if(gameStarted)p.x-=gameSpeed*p.speed;
+    drawPolygon(p.x,p.y,p.sides,p.radius,p.color);
+    if(p.x<-100){
+      p.x=canvas.width+Math.random()*canvas.width;
+      p.y=groundY()+Math.random()*250+50;
+      p.sides=Math.floor(Math.random()*10)+6;
+      p.radius=Math.random()*30+20;
+      p.color=`hsl(${Math.random()*360},70%,40%)`;
+      p.speed=Math.random()*0.3+0.1;
+    }
+  }
+}
+
+function drawPolygon(x,y,sides,radius,color){
+  const angleStep=(Math.PI*2)/sides;
+  ctx.beginPath();
+  for(let i=0;i<sides;i++){
+    const px=x+radius*Math.cos(i*angleStep);
+    const py=y+radius*Math.sin(i*angleStep);
+    if(i===0)ctx.moveTo(px,py);else ctx.lineTo(px,py);
+  }
+  ctx.closePath();
+  ctx.fillStyle=color;
+  ctx.fill();
+}
+
+function newObstacle(){
+  if(obstacleDelayActive)return;
+  const spacing=Math.random()*300+350;
+  if(obstacles.length===0||(canvas.width-obstacles[obstacles.length-1].x)>spacing){
+    const isBird=Math.random()<0.4;
+    if(isBird)obstacles.push({x:canvas.width+50,y:groundY()-190,w:60,h:150,type:'bird',color:'#000'});
+    else obstacles.push({x:canvas.width+50,y:groundY()-60,w:60,h:60,type:'triangle',color:'#ff0044'});
+  }
+}
+
+function newPowerup() {
+  // ❌ Agar koi powerup active hai ya koi abhi screen par pada hai, naya spawn mat kar
+  if (activePower || powerups.length > 0) return;
+
+  const roll = Math.random();
+  if (roll > 0.25) return;
+
+  let type, icon;
+  if (roll < 0.1) { type = 'highjump'; icon = '⬆️'; }
+  else if (roll < 0.18) { type = 'invincible'; icon = '🛡️'; }
+  else { type = 'thunder'; icon = '⚡'; }
+
+  const yPos = groundY() - Math.random() * 200 + 20;
+  powerups.push({ x: canvas.width + 50, y: yPos, size: 40, type, icon });
+}
+
+
+function circleRectCollision(cx,cy,r,rx,ry,rw,rh){
+  const closestX=Math.max(rx,Math.min(cx,rx+rw));
+  const closestY=Math.max(ry,Math.min(cy,ry+rh));
+  const dx=cx-closestX,dy=cy-closestY;
+  return(dx*dx+dy*dy)<=r*r;
+}
+
+function drawTrail(){
+  for(let i=trail.length-1;i>=0;i--){
+    const t=trail[i];
+    ctx.beginPath();
+    ctx.arc(t.x,t.y,t.size,0,Math.PI*2);
+    ctx.fillStyle=`rgba(50,205,50,${t.alpha})`;
+    ctx.fill();
+    t.alpha-=0.02;
+    t.size*=0.95;
+    if(t.alpha<=0)trail.splice(i,1);
+  }
+}
+
+function update(){
+  loopId=requestAnimationFrame(update);
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  handleMovement();
+
+  drawPolygonBackground();
+  drawGroundPolygons();
+  drawGround();
+
+  player.y+=player.dy;
+  const gY=groundY();
+  if(player.y+player.size/2>=gY){player.y=gY-player.size/2;player.dy=0;player.onGround=true;}else{player.dy+=gravity;player.onGround=false;}
+
+  if(shrinkActive){
+    shrinkTimer--;
+    if(shrinkTimer<=0){shrinkActive=false;player.size=50;player.color='yellow';}
+  }
+
+  if (activePower) {
+    powerTimer--;
+
+    // 🔥 Blink logic: jab 3 second (≈180 frames) bache hon tab blink toggle ho
+    if (powerTimer < 180) {
+        blinkFrameCounter++;
+        if (blinkFrameCounter % 15 === 0) blink = !blink; // toggle every ~0.25s
+    } else {
+        blink = false;
+        blinkFrameCounter = 0;
+    }
+
+    if (powerTimer <= 0) {
+        if (activePower === 'thunder') {
+            player.size = 50;
+            gameSpeed = baseSpeed;
+            polySpeed = 0.4;
+        }
+        activePower = null;
+        jumpStrength = 16;
+        player.color = 'yellow';
+    }
+}
+
+  
+
+  if(gameStarted&&frame%Math.floor(80+Math.random()*50)===0)newObstacle();
+  if(gameStarted&&frame%200===0)newPowerup();
+
+  for(let i=powerups.length-1;i>=0;i--){
+    const p=powerups[i];if(gameStarted)p.x-=gameSpeed;
+    ctx.font="30px Arial";ctx.fillText(p.icon,p.x,p.y);
+    if(circleRectCollision(player.x,player.y,player.size/2,p.x-10,p.y-30,40,40)){
+      activePower=p.type;
+      if(activePower==='highjump'){powerTimer=600;jumpStrength=25;}
+      else if(activePower==='invincible'){powerTimer=600;}
+      else if(activePower==='thunder'){
+        powerTimer=420;
+        player.size=200;
+        player.color='#32CD32';
+        gameSpeed*=40;
+        polySpeed*=40;
+        score += 100; // 🔹 Add 150 score instantly
+      }
+      powerups.splice(i,1);
+    }
+    if(p.x<-50)powerups.splice(i,1);
+  }
+
+  if(activePower==='thunder'){
+    trail.push({x:player.x,y:player.y,size:player.size*0.3,alpha:0.6});
+    drawTrail();
+  }else drawTrail();
+
+  for(let i=obstacles.length-1;i>=0;i--){
+    const o=obstacles[i];if(gameStarted)o.x-=gameSpeed;
+    ctx.fillStyle=o.color;
+    if(o.type==='triangle'){
+      ctx.beginPath();
+      ctx.moveTo(o.x,o.y+o.h);
+      ctx.lineTo(o.x+o.w/2,o.y);
+      ctx.lineTo(o.x+o.w,o.y+o.h);
+      ctx.closePath();ctx.fill();
+    }else{
+      ctx.beginPath();
+      ctx.moveTo(o.x,o.y+o.h/2);
+      ctx.lineTo(o.x+o.w/2,o.y);
+      ctx.lineTo(o.x+o.w,o.y+o.h/2);
+      ctx.lineTo(o.x+o.w/2,o.y+o.h);
+      ctx.closePath();ctx.fill();
+    }
+    if(o.x+o.w<-100)obstacles.splice(i,1);
+    if(activePower!=='invincible'&&activePower!=='thunder'&&circleRectCollision(player.x,player.y,player.size/2,o.x,o.y,o.w,o.h))return endGame();
+  }
+
+  ctx.fillStyle=player.color;
+  ctx.beginPath();ctx.arc(player.x,player.y,player.size/2,0,Math.PI*2);ctx.fill();
+  if (activePower) {
+    ctx.font = "28px Arial";
+    const icon =
+        activePower === "highjump" ? "⬆️" :
+        activePower === "invincible" ? "🛡️" :
+        activePower === "thunder" ? "⚡" : "";
+
+    // 🔥 Blink only in last 3 seconds
+    if (powerTimer < 180) {
+        if (blink) ctx.fillText(icon, player.x - 12, player.y + 10);
+    } else {
+        ctx.fillText(icon, player.x - 12, player.y + 10);
+    }
+}
+
+
+  if(gameStarted&&!gameOver){
+    score+=0.1;scoreDisplay.textContent='Score: '+Math.floor(score);
+    if(score>highScore){highScore=score;localStorage.setItem('circleHighScore',highScore);highScoreDisplay.textContent='Highscore: '+Math.floor(highScore);}
+    gameSpeed = Math.min(gameSpeed + 0.0029, 28);
+
+  }
+  frame++;
+}
+
+function startGame(){
+  storyOverlay.style.display='none';
+  gameStarted=true;player.color='yellow';bgMusic.play().catch(()=>{});
+  obstacleDelayActive=true;
+  setTimeout(()=>{obstacleDelayActive=false;},5000);
+  if(!loopId)update();
+}
+function jump(){if(!gameStarted||gameOver)return;if(player.onGround){player.dy=-jumpStrength;player.onGround=false;}}
+function shrink(){
+  if(!gameStarted||gameOver)return;
+  if(activePower==='thunder')return; // 🔹 Disable shrink during thunder
+  if(!shrinkActive){
+    shrinkActive=true;
+    shrinkTimer=60;
+    player.size=30;
+    player.color='#FFA500';
+  }
+}
+
+function endGame(){
+  cancelAnimationFrame(loopId);loopId=null;
+  gameOver=true;gameStarted=false;
+  bgMusic.pause();bgMusic.currentTime=0;
+  activePower=null;powerTimer=0;jumpStrength=16;shrinkActive=false;shrinkTimer=0;
+  player.size=50;player.color='yellow';
+  ctx.fillStyle='rgba(0,0,0,0.6)';ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.fillStyle='#fff';ctx.font='48px Arial';ctx.fillText('Game Over!',canvas.width/2-140,canvas.height/2-20);
+  ctx.font='24px Arial';ctx.fillText('Score: '+Math.floor(score),canvas.width/2-50,canvas.height/2+20);
+  restartBtn.style.display='block';
+}
+
+function restartGame(){
+  obstacles.length=0;powerups.length=0;trail.length=0;
+  score=0;frame=0;gameSpeed=baseSpeed;
+  shrinkActive=false;shrinkTimer=0;activePower=null;powerTimer=0;
+  gameOver=false;gameStarted=true;restartBtn.style.display='none';
+  resetPlayerPos();generatePolygonBackground();generateGroundPolygons();
+  bgMusic.currentTime=0;bgMusic.play().catch(()=>{});
+  obstacleDelayActive=true;setTimeout(()=>{obstacleDelayActive=false;},5000);
+  if(!loopId)update();
+}
+
+startBtn.addEventListener('click',startGame);
+restartBtn.addEventListener('click',restartGame);
+jumpBtn.addEventListener('click',jump);
+shrinkBtn.addEventListener('click',shrink);
+document.addEventListener('keydown',e=>{
+  if(e.code==='Space'||e.code==='ArrowUp')jump();
+  if(e.code==='ArrowDown')shrink();
+  if(e.code==='ArrowLeft')moveLeft=true;
+  if(e.code==='ArrowRight')moveRight=true;
+});
+document.addEventListener('keyup',e=>{
+  if(e.code==='ArrowLeft')moveLeft=false;
+  if(e.code==='ArrowRight')moveRight=false;
+});
+</script>
+</body>
+</html>
